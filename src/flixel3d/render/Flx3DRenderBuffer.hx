@@ -25,6 +25,8 @@ import flixel.util.FlxArrayUtil;
 import flixel3d.Flx3DScene.IFlx3DScene;
 import flixel3d.internal.Flx3DSceneContainer;
 import flixel3d.math.Flx3DMath;
+import flixel3d.Flx3DSkeletalModel;
+import flixel3d.skeletal.SkeletalData;
 import lime.utils.Float32Array;
 
 private class ProgramLocations {
@@ -37,10 +39,15 @@ private class ProgramLocations {
 	public var uFov:Null<GLUniformLocation>;
 	public var uNear:Null<GLUniformLocation>;
 	public var uFar:Null<GLUniformLocation>;
+	public var uUseSkinning:Null<GLUniformLocation>;
+	public var uBoneCount:Null<GLUniformLocation>;
+	public var uBoneMatrices:Null<GLUniformLocation>;
 	public var vPosition:Int;
 	public var vColor:Int;
 	public var vNormal:Int;
 	public var vTexCoord:Int;
+	public var vJoints:Int;
+	public var vWeights:Int;
 
 	public function new(gl:WebGLRenderContext, program:GLProgram) {
 		this.program = program;
@@ -52,10 +59,17 @@ private class ProgramLocations {
 		uFov = gl.getUniformLocation(program, "uFov");
 		uNear = gl.getUniformLocation(program, "uNear");
 		uFar = gl.getUniformLocation(program, "uFar");
+		uUseSkinning = gl.getUniformLocation(program, "uUseSkinning");
+		uBoneCount = gl.getUniformLocation(program, "uBoneCount");
+		uBoneMatrices = gl.getUniformLocation(program, "uBoneMatrices[0]");
+		if (uBoneMatrices == null)
+			uBoneMatrices = gl.getUniformLocation(program, "uBoneMatrices");
 		vPosition = gl.getAttribLocation(program, "vPosition");
 		vColor = gl.getAttribLocation(program, "vColor");
 		vNormal = gl.getAttribLocation(program, "vNormal");
 		vTexCoord = gl.getAttribLocation(program, "vTexCoord");
+		vJoints = gl.getAttribLocation(program, "vJoints");
+		vWeights = gl.getAttribLocation(program, "vWeights");
 	}
 }
 
@@ -330,6 +344,27 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 				var colorOffset = data.colorOffset >= 0 ? data.colorOffset : 12;
 				var normalOffset = data.normalOffset;
 				var texOffset = data.texCoordOffset >= 0 ? data.texCoordOffset : 24;
+				var jointOffset = data.jointOffset;
+				var weightOffset = data.weightOffset;
+
+				var skinningData:MeshSkinningData = null;
+				if (Std.isOfType(model, Flx3DSkeletalModel)) {
+					var skeletalModel:Flx3DSkeletalModel = cast model;
+					skinningData = skeletalModel.getMeshSkinning(mesh);
+				}
+				var gpuSkinning = skinningData != null
+					&& locs.uUseSkinning != null
+					&& locs.uBoneMatrices != null
+					&& locs.vJoints >= 0
+					&& locs.vWeights >= 0
+					&& jointOffset >= 0
+					&& weightOffset >= 0;
+				if (locs.uUseSkinning != null)
+					gl.uniform1f(locs.uUseSkinning, gpuSkinning ? 1.0 : 0.0);
+				if (locs.uBoneCount != null)
+					gl.uniform1i(locs.uBoneCount, gpuSkinning ? skinningData.boneCount : 0);
+				if (gpuSkinning)
+					gl.uniformMatrix4fv(locs.uBoneMatrices, false, skinningData.boneMatrices);
 
 				// Vertex Buffer
 				gl.bindBuffer(gl.ARRAY_BUFFER, data.__vertexBuffer);
@@ -358,6 +393,26 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 					gl.vertexAttribPointer(locs.vTexCoord, 2, gl.FLOAT, false, stride, texOffset);
 					gl.enableVertexAttribArray(locs.vTexCoord);
 					enabledAttribs.push(locs.vTexCoord);
+				}
+				if (locs.vJoints >= 0) {
+					if (gpuSkinning && jointOffset >= 0) {
+						gl.vertexAttribPointer(locs.vJoints, 4, gl.FLOAT, false, stride, jointOffset);
+						gl.enableVertexAttribArray(locs.vJoints);
+						enabledAttribs.push(locs.vJoints);
+					} else {
+						gl.vertexAttrib4f(locs.vJoints, 0, 0, 0, 0);
+						gl.disableVertexAttribArray(locs.vJoints);
+					}
+				}
+				if (locs.vWeights >= 0) {
+					if (gpuSkinning && weightOffset >= 0) {
+						gl.vertexAttribPointer(locs.vWeights, 4, gl.FLOAT, false, stride, weightOffset);
+						gl.enableVertexAttribArray(locs.vWeights);
+						enabledAttribs.push(locs.vWeights);
+					} else {
+						gl.vertexAttrib4f(locs.vWeights, 1, 0, 0, 0);
+						gl.disableVertexAttribArray(locs.vWeights);
+					}
 				}
 
 				// Draw to framebuffer

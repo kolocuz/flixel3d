@@ -575,8 +575,9 @@ class GltfLoader {
 		var mode = asInt(getField(prim, 'mode'), 4);
 		var triIndices = buildTriangleIndices(indices, mode);
 
+		var floatsPerVertex = isSkinned ? 19 : 11;
 		var vertexData = new Array<Float>();
-		vertexData.resize(vertexCount * 11);
+		vertexData.resize(vertexCount * floatsPerVertex);
 		var p3 = [0.0, 0.0, 0.0];
 		var n3 = [0.0, 0.0, 0.0];
 		for (v in 0...vertexCount) {
@@ -613,7 +614,7 @@ class GltfLoader {
 			}
 			var u = uvs != null && uvs.length >= (v + 1) * 2 ? uvs[v * 2] : 0.0;
 			var vv = uvs != null && uvs.length >= (v + 1) * 2 ? uvs[v * 2 + 1] : 0.0;
-			var base = v * 11;
+			var base = v * floatsPerVertex;
 			// flixel3d geometry space: Y is flipped relative to glTF (shader flips it back)
 			vertexData[base + 0] = px;
 			vertexData[base + 1] = -py;
@@ -626,6 +627,13 @@ class GltfLoader {
 			vertexData[base + 8] = nz;
 			vertexData[base + 9] = u;
 			vertexData[base + 10] = vv;
+			if (isSkinned) {
+				for (k in 0...4) {
+					var wi = v * 4 + k;
+					vertexData[base + 11 + k] = (jointsData != null && wi < jointsData.length) ? jointsData[wi] : 0;
+					vertexData[base + 15 + k] = (wi < weightsData.length) ? weightsData[wi] : (k == 0 ? 1.0 : 0.0);
+				}
+			}
 		}
 
 		var attributes:Array<VertexAttribute> = [
@@ -634,6 +642,10 @@ class GltfLoader {
 			{name: 'vNormal', count: 3},
 			{name: 'vTexCoord', count: 2}
 		];
+		if (isSkinned) {
+			attributes.push({name: 'vJoints', count: 4});
+			attributes.push({name: 'vWeights', count: 4});
+		}
 		var geometry = Flx3DGeometry.fromArray(vertexData, triIndices, attributes);
 		geometry.key = key;
 		var binding:SkelBinding = null;

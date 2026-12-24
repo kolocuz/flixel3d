@@ -1,15 +1,20 @@
 package flixel3d;
 
 import flixel3d.Flx3DGeometry;
+import flixel3d.Flx3DMesh;
+import flixel3d.internal.Flx3DContext;
 import flixel3d.skeletal.SkeletalData;
 import flixel3d.skeletal.SkeletalMath;
+import flixel3d.skeletal.SkinningMode;
+import flixel3d.skeletal.SkinningSupport;
+import lime.utils.Float32Array;
 
 /**
- * A Flx3DModel with CPU skinning and glTF node animation support.
+ * A Flx3DModel with hybrid GPU/CPU skinning and glTF node animation support.
  *
  * The loader fills `nodes`, `skins`, `bindings` and `animations` through `setupSkeleton()`.
- * Each update samples the active animation (or the rest pose) and deforms the vertex
- * buffers of the bound meshes; rendering itself uses the regular Flx3DModel path.
+ * With `skinningMode = AUTO` the model uses vertex-shader skinning when the GL context has
+ * enough vertex uniform vectors for the skin, and falls back to CPU vertex deformation otherwise.
  */
 class Flx3DSkeletalModel extends Flx3DModel {
 	public var nodes:Array<SkelNode> = [];
@@ -25,7 +30,25 @@ class Flx3DSkeletalModel extends Flx3DModel {
 	public var animationTime:Float = 0;
 	public var animationDuration:Float = 0;
 
+	/**
+	 * Requested skinning backend. `AUTO` uses GPU when available and falls back to CPU.
+	 */
+	public var skinningMode:SkinningMode = SkinningMode.AUTO;
+
+	/**
+	 * Backend actually used by the last pose update.
+	 */
+	public var activeSkinningMode(default, null):SkinningMode = SkinningMode.CPU;
+
+	/**
+	 * True when the current GL context and this model's skins can be skinned on the GPU.
+	 */
+	public var gpuSkinningAvailable(get, null):Bool;
+
 	private var _tracksDirty:Bool = true;
+	private var _gpuBoneMatrices:Array<Float32Array> = [];
+	private var _gpuBoneCounts:Array<Int> = [];
+	private var _waitingForGl:Bool = false;
 
 	public function new(x:Float = 0, y:Float = 0, z:Float = 0) {
 		super(x, y, z);
@@ -42,13 +65,102 @@ class Flx3DSkeletalModel extends Flx3DModel {
 		this.animations = animations;
 		this.animationNames = animationNames;
 		_tracksDirty = true;
-		applyPose(0);
 		if (animationNames.length > 0) {
 			currentAnimation = animationNames[0];
 			var anim = animations.get(currentAnimation);
 			if (anim != null)
 				animationDuration = anim.duration;
 		}
+		activeSkinningMode = SkinningMode.CPU;
+		refreshSkinningBackend(true);
+	}
+
+	@:dox(hide) public function get_gpuSkinningAvailable():Bool {
+		return canUseGpuSkinning();
+	}
+
+	/**
+	 * Returns true when GPU skinning can be used for this model right now.
+	 */
+	public function canUseGpuSkinning():Bool {
+		if (skins == null || skins.length == 0 || bindings == null || bindings.length == 0)
+			return false;
+		var gl = Flx3DContext.gl;
+		if (gl == null)
+			return false;
+		var maxBones = SkinningSupport.getMaxGPUBones(gl);
+		if (maxBones <= 0)
+			return false;
+		for (skin in skins) {
+			if (skin == null || skin.joints == null || skin.joints.length > maxBones)
+				return false;
+		}
+		for (binding in bindings) {
+			if (binding == null)
+				continue;
+			if (binding.skinIndex < 0 || binding.skinIndex >= skins.length)
+				return false;
+			if (binding.mesh != null && binding.mesh.data != null) {
+				var geom = binding.mesh.data;
+				if (geom.jointOffset < 0 || geom.weightOffset < 0)
+					return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Selects a skinning backend and immediately applies the current pose with it.
+	 * `GPU` falls back to CPU when the context or skin layout cannot support it.
+	 */
+	public function setSkinningMode(mode:SkinningMode):Void {
+		skinningMode = mode;
+		refreshSkinningBackend();
+	}
+
+	/**
+	 * Re-evaluates the active skinning backend. Safe to call at any time.
+	 */
+	public function refreshSkinningBackend(force:Bool = false):Void {
+		_waitingForGl = skinningMode != SkinningMode.CPU && Flx3DContext.gl == null;
+		var desired = (skinningMode != SkinningMode.CPU && canUseGpuSkinning()) ? SkinningMode.GPU : SkinningMode.CPU;
+		if (!force && desired == activeSkinningMode)
+			return;
+		activeSkinningMode = desired;
+		_gpuBoneMatrices = [];
+		_gpuBoneCounts = [];
+		if (desired == SkinningMode.GPU) {
+			// restore rest vertex data in case CPU skinning modified shared buffers
+			for (binding in bindings) {
+				if (binding != null && binding.mesh != null && binding.mesh.data != null)
+					binding.mesh.data.updateVertexData(binding.baseVertexData);
+			}
+		}
+		applyPose(animationTime);
+	}
+
+	/**
+	 * Returns GPU bone matrices for the mesh, or null when the mesh should use its CPU-deformed buffer.
+	 */
+	public function getMeshSkinning(mesh:Flx3DMesh):MeshSkinningData {
+		if (mesh == null)
+			return null;
+		if (skinningMode == SkinningMode.AUTO && activeSkinningMode == SkinningMode.CPU && _waitingForGl && Flx3DContext.gl != null)
+			refreshSkinningBackend();
+		if (activeSkinningMode != SkinningMode.GPU)
+			return null;
+		for (binding in bindings) {
+			if (binding != null && binding.mesh == mesh) {
+				var si = binding.skinIndex;
+				if (si < 0 || si >= _gpuBoneMatrices.length)
+					return null;
+				var mats = _gpuBoneMatrices[si];
+				if (mats == null || mats.length == 0)
+					return null;
+				return {boneMatrices: mats, boneCount: _gpuBoneCounts[si]};
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -87,8 +199,10 @@ class Flx3DSkeletalModel extends Flx3DModel {
 		speed = other.speed;
 		animationTime = other.animationTime;
 		animationDuration = other.animationDuration;
+		skinningMode = other.skinningMode;
+		activeSkinningMode = SkinningMode.CPU;
 		_tracksDirty = true;
-		applyPose(animationTime);
+		refreshSkinningBackend(true);
 	}
 
 	public function stopAnimation():Void {
@@ -310,6 +424,33 @@ class Flx3DSkeletalModel extends Flx3DModel {
 			skinBones[si] = mats;
 		}
 
+		if (activeSkinningMode == SkinningMode.GPU) {
+			_gpuBoneMatrices = [];
+			_gpuBoneCounts = [];
+			_gpuBoneMatrices.resize(skins.length);
+			_gpuBoneCounts.resize(skins.length);
+			for (si in 0...skins.length) {
+				var mats = skinBones[si];
+				if (mats == null) {
+					_gpuBoneCounts[si] = 0;
+					continue;
+				}
+				var count = mats.length;
+				var data = new Float32Array(count * 16);
+				for (j in 0...count) {
+					var m = mats[j];
+					if (m == null)
+						continue;
+					var offset = j * 16;
+					for (k in 0...16)
+						data[offset + k] = m[k];
+				}
+				_gpuBoneMatrices[si] = data;
+				_gpuBoneCounts[si] = count;
+			}
+			return;
+		}
+
 		var p3 = [0.0, 0.0, 0.0];
 		var n3 = [0.0, 0.0, 0.0];
 		for (binding in bindings) {
@@ -401,6 +542,8 @@ class Flx3DSkeletalModel extends Flx3DModel {
 	}
 
 	override function destroy() {
+		_gpuBoneMatrices = null;
+		_gpuBoneCounts = null;
 		bindings = null;
 		animations = null;
 		animationNames = null;

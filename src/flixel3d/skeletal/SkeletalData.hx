@@ -1,6 +1,7 @@
 package flixel3d.skeletal;
 
 import flixel3d.Flx3DMesh;
+import lime.utils.Float32Array;
 
 /**
  * One node of a glTF scene hierarchy.
@@ -53,4 +54,12 @@ typedef SkelBinding = {
 	var joints:Array<Int>; // 4 skin-local joints per vertex
 	var weights:Array<Float>; // 4 weights per vertex
 	var vertexCount:Int;
+}
+
+/**
+ * Per-skin bone matrices ready to be uploaded to the vertex shader (column-major, 16 floats per joint).
+ */
+typedef MeshSkinningData = {
+	var boneMatrices:Float32Array;
+	var boneCount:Int;
 }

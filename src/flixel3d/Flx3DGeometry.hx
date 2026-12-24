@@ -41,6 +41,8 @@ class Flx3DGeometry implements IFlxDestroyable {
 	public var colorOffset(default, null):Int = -1;
 	public var normalOffset(default, null):Int = -1;
 	public var texCoordOffset(default, null):Int = -1;
+	public var jointOffset(default, null):Int = -1;
+	public var weightOffset(default, null):Int = -1;
 
 	/**
 	 * Local-space bounding sphere, used for frustum culling.
@@ -73,7 +75,7 @@ class Flx3DGeometry implements IFlxDestroyable {
 		usesUInt32Indices = false;
 		attributes = [];
 		vertexStride = 0;
-		positionOffset = colorOffset = normalOffset = texCoordOffset = -1;
+		positionOffset = colorOffset = normalOffset = texCoordOffset = jointOffset = weightOffset = -1;
 		boundsRadius = 0;
 		boundsCenter = [0, 0, 0];
 	}
@@ -187,6 +189,10 @@ class Flx3DGeometry implements IFlxDestroyable {
 					normalOffset = offset;
 				case "vtexcoord", "texcoord", "uv", "atexcoord":
 					texCoordOffset = offset;
+				case "vjoints", "joints", "ajoints":
+					jointOffset = offset;
+				case "vweights", "weights", "aweights":
+					weightOffset = offset;
 			}
 			stride += attr.count * 4;
 			expectedFloats += attr.count;
