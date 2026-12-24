@@ -13,10 +13,14 @@ typedef Flx3DTextureAsset = OneOfFour<FlxGraphic, BitmapData, String, Flx3DTextu
 
 /**
  * Enum representing a model format.
- * Currently the only suppported format is Wavefront OBJ.
+ * Supports open formats: Wavefront OBJ, glTF/GLB, PLY and STL.
  */
 enum Flx3DMeshFormat {
 	OBJ;
 	FBX;
+	GLTF;
+	GLB;
+	PLY;
+	STL;
 	RAW;
 }

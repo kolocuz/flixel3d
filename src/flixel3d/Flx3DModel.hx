@@ -4,9 +4,11 @@ import flixel.FlxBasic;
 import flixel.util.FlxColor;
 import flixel3d.Flx3DMesh;
 import flixel3d.internal.Flx3DSceneContainer;
+import flixel3d.system.frontEnds.MeshFrontEnd;
 import flixel3d.math.Flx3DPoint;
 import flixel3d.render.Flx3DRenderBuffer;
 import flixel3d.materials.Flx3DBaseMaterial;
+import flixel3d.system.Flx3DAssets.Flx3DMeshFormat;
 #if (flixel >= "5.7.0")
 import flixel.group.FlxContainer;
 #else
@@ -40,9 +42,29 @@ class Flx3DModel extends Flx3DObject {
 	public var meshes:Map<String, Flx3DMesh>;
 
 	/**
-	 * Loads all meshes from the obj file.
+	 * Loads a model from a file and returns it directly.
+	 */
+	public static function fromFile(source:String):Flx3DModel {
+		return FlxG3D.mesh.loadModel(source);
+	}
+
+	/**
+	 * Loads all meshes from a file. glTF/GLB models preserve materials.
 	 */
 	public function loadMeshes(source:String) {
+		var format = MeshFrontEnd.getFormatFromExtension(source);
+		if (format == Flx3DMeshFormat.GLTF || format == Flx3DMeshFormat.GLB) {
+			var loaded = FlxG3D.mesh.loadModel(source);
+			if (loaded != this) {
+				meshes = loaded.meshes;
+				if (Std.isOfType(this, Flx3DSkeletalModel) && Std.isOfType(loaded, Flx3DSkeletalModel)) {
+					var target:Flx3DSkeletalModel = cast this;
+					var sourceModel:Flx3DSkeletalModel = cast loaded;
+					target.copySkeleton(sourceModel);
+				}
+			}
+			return this;
+		}
 		meshes = FlxG3D.mesh.load(source);
 		return this;
 	}

@@ -362,7 +362,7 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 
 				// Draw to framebuffer
 				gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, data.__elementBuffer);
-				gl.drawElements(gl.TRIANGLES, data.__elementCount, gl.UNSIGNED_SHORT, 0);
+				gl.drawElements(gl.TRIANGLES, data.__elementCount, data.usesUInt32Indices ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0);
 			}
 		}
 

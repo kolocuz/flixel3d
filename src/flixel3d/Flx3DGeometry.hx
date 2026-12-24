@@ -3,6 +3,7 @@ package flixel3d;
 import haxe.Exception;
 import flixel3d.internal.Flx3DContext;
 import lime.utils.UInt16Array;
+import lime.utils.UInt32Array;
 import lime.utils.Float32Array;
 import lime.graphics.opengl.GLBuffer;
 import lime.graphics.WebGLRenderContext;
@@ -51,6 +52,11 @@ class Flx3DGeometry implements IFlxDestroyable {
 
 	public var persist:Bool = false;
 
+	/**
+	 * True when indices did not fit into 16 bits and an unsigned 32-bit element buffer is used.
+	 */
+	public var usesUInt32Indices(default, null):Bool = false;
+
 	public function destroy() {
 		var gl = Flx3DContext.gl;
 		if (gl != null) {
@@ -64,6 +70,7 @@ class Flx3DGeometry implements IFlxDestroyable {
 		__elementCount = 0;
 		__vertexData = null;
 		__elementData = null;
+		usesUInt32Indices = false;
 		attributes = [];
 		vertexStride = 0;
 		positionOffset = colorOffset = normalOffset = texCoordOffset = -1;
@@ -83,6 +90,22 @@ class Flx3DGeometry implements IFlxDestroyable {
 		return geom;
 	}
 
+	/**
+	 * Replaces CPU-side vertex data and updates the GPU vertex buffer in place.
+	 * Used by CPU-skinned models every frame while an animation is active.
+	 */
+	public function updateVertexData(vertexData:Array<Float>):Void {
+		if (vertexData == null)
+			return;
+		__vertexData = vertexData.copy();
+		var gl:WebGLRenderContext = Flx3DContext.gl;
+		if (gl != null && __vertexBuffer != null) {
+			gl.bindBuffer(gl.ARRAY_BUFFER, __vertexBuffer);
+			gl.bufferData(gl.ARRAY_BUFFER, __haxeArrayToFloat32Array(__vertexData), gl.DYNAMIC_DRAW);
+		}
+		__computeBounds();
+	}
+
 	public static function fromArray(vertexData:Array<Float>, elementData:Array<UInt>, attributes:Array<VertexAttribute>):Flx3DGeometry {
 		if (vertexData == null || elementData == null)
 			throw new Exception("Cannot create geometry: vertexData and elementData must not be null.");
@@ -91,7 +114,16 @@ class Flx3DGeometry implements IFlxDestroyable {
 		mesh.initLayout(vertexData, elementData, attributes);
 
 		mesh.__vertexBuffer = __createArrayBuffer(__haxeArrayToFloat32Array(vertexData));
-		mesh.__elementBuffer = __createElementArrayBuffer(__haxeArrayToUInt16Array(elementData));
+		var maxIndex:UInt = 0;
+		for (idx in elementData) {
+			if (idx > maxIndex)
+				maxIndex = idx;
+		}
+		mesh.usesUInt32Indices = maxIndex > 65535;
+		if (mesh.usesUInt32Indices)
+			mesh.__elementBuffer = __createElementArrayBuffer(__haxeArrayToUInt32Array(elementData));
+		else
+			mesh.__elementBuffer = __createElementArrayBuffer(__haxeArrayToUInt16Array(elementData));
 		mesh.__elementCount = cast elementData.length;
 		mesh.__vertexData = vertexData.copy();
 		mesh.__elementData = elementData.copy();
@@ -225,6 +257,14 @@ class Flx3DGeometry implements IFlxDestroyable {
 			uint16array[i] = haxeArray[i];
 		}
 		return uint16array;
+	}
+
+	private static function __haxeArrayToUInt32Array(haxeArray:Array<UInt>):UInt32Array {
+		var uint32array = new UInt32Array(haxeArray.length);
+		for (i in 0...haxeArray.length) {
+			uint32array[i] = haxeArray[i];
+		}
+		return uint32array;
 	}
 
 	private static function __createArrayBuffer(data:ArrayBufferView):GLBuffer {
