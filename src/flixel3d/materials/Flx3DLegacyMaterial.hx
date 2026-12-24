@@ -7,17 +7,19 @@ import lime.graphics.WebGLRenderContext;
 import flixel3d.shading.FlxShader3D;
 import flixel.util.FlxColor;
 import flixel3d.system.Flx3DAssets.Flx3DTextureAsset;
+import flixel.graphics.FlxGraphic;
 import openfl.display.BitmapData;
 import haxe.exceptions.NotImplementedException;
 
 /**
  * A temporary implementation of the deprecated FlxMaterial class in the new material system.
- * This will be removed in the future.
+ * Kept for backwards compatibility; new code should use Flx3DStandardMaterial or Flx3DShadelessColorMaterial.
  */
-@:deprecated("Will be removed once Flx3DStandardMaterial is ready for use.")
+@:deprecated("Use Flx3DStandardMaterial or Flx3DShadelessColorMaterial instead.")
 class Flx3DLegacyMaterial extends Flx3DBaseMaterial {
 	private var __shader:FlxShader3D;
 	private var __uColor:Null<GLUniformLocation> = null;
+	private var __uUseLighting:Null<GLUniformLocation> = null;
 	private var __uColorCached:Bool = false;
 	private var __maxTextureUnits:Int = -1;
 
@@ -35,9 +37,12 @@ class Flx3DLegacyMaterial extends Flx3DBaseMaterial {
 		// Shader
 		if (textures.length != 0) {
 			for (i in 0...textures.length) {
+				var tex = textures[i];
+				if (tex == null)
+					tex = Flx3DTexture.defaultTexture;
 				if (i < __maxTextureUnits) {
 					gl.activeTexture(gl.TEXTURE0 + i);
-					gl.bindTexture(gl.TEXTURE_2D, textures[i].__glTexture);
+					gl.bindTexture(gl.TEXTURE_2D, tex.__glTexture);
 				}
 			}
 		} else {
@@ -47,10 +52,13 @@ class Flx3DLegacyMaterial extends Flx3DBaseMaterial {
 
 		if (!__uColorCached) {
 			__uColor = gl.getUniformLocation(program, "uColor");
+			__uUseLighting = gl.getUniformLocation(program, "uUseLighting");
 			__uColorCached = true;
 		}
 		if (__uColor != null)
 			gl.uniform4f(__uColor, color.redFloat, color.greenFloat, color.blueFloat, color.alphaFloat);
+		if (__uUseLighting != null)
+			gl.uniform1f(__uUseLighting, 0);
 
 		return program;
 	}
@@ -74,8 +82,12 @@ class Flx3DLegacyMaterial extends Flx3DBaseMaterial {
 			newTexture = Flx3DTexture.fromAssetKey(texture, key);
 		} else if (Std.isOfType(texture, BitmapData)) {
 			newTexture = Flx3DTexture.fromBitmapData(texture, key);
+		} else if (Std.isOfType(texture, Flx3DTexture)) {
+			newTexture = cast texture;
+		} else if (Std.isOfType(texture, FlxGraphic)) {
+			newTexture = Flx3DTexture.fromBitmapData(cast(texture, FlxGraphic).bitmap, key);
 		} else {
-			throw new NotImplementedException();
+			throw new NotImplementedException("Unsupported texture asset type.");
 		}
 		return newTexture;
 	}

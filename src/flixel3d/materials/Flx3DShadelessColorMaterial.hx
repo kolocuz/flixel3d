@@ -13,6 +13,7 @@ import flixel.util.FlxColor;
 class Flx3DShadelessColorMaterial extends Flx3DBaseMaterial {
 	var __shader:FlxShader3D;
 	private var __uColor:Null<GLUniformLocation> = null;
+	private var __uUseLighting:Null<GLUniformLocation> = null;
 	private var __uColorCached:Bool = false;
 
 	/**
@@ -37,10 +38,13 @@ class Flx3DShadelessColorMaterial extends Flx3DBaseMaterial {
 
 		if (!__uColorCached) {
 			__uColor = gl.getUniformLocation(program, "uColor");
+			__uUseLighting = gl.getUniformLocation(program, "uUseLighting");
 			__uColorCached = true;
 		}
 		if (__uColor != null)
 			gl.uniform4f(__uColor, color.redFloat, color.greenFloat, color.blueFloat, color.alphaFloat);
+		if (__uUseLighting != null)
+			gl.uniform1f(__uUseLighting, 0);
 
 		return program;
 	}

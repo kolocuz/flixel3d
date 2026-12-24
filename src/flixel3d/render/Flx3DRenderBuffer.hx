@@ -25,6 +25,7 @@ import flixel.util.FlxArrayUtil;
 import flixel3d.Flx3DScene.IFlx3DScene;
 import flixel3d.internal.Flx3DSceneContainer;
 import flixel3d.math.Flx3DMath;
+import lime.utils.Float32Array;
 
 private class ProgramLocations {
 	public var program:GLProgram;
@@ -38,6 +39,7 @@ private class ProgramLocations {
 	public var uFar:Null<GLUniformLocation>;
 	public var vPosition:Int;
 	public var vColor:Int;
+	public var vNormal:Int;
 	public var vTexCoord:Int;
 
 	public function new(gl:WebGLRenderContext, program:GLProgram) {
@@ -52,6 +54,7 @@ private class ProgramLocations {
 		uFar = gl.getUniformLocation(program, "uFar");
 		vPosition = gl.getAttribLocation(program, "vPosition");
 		vColor = gl.getAttribLocation(program, "vColor");
+		vNormal = gl.getAttribLocation(program, "vNormal");
 		vTexCoord = gl.getAttribLocation(program, "vTexCoord");
 	}
 }
@@ -108,6 +111,28 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 	private var depthFunc:Int;
 	private var _renderQueue:Array<Flx3DModel>;
 	private var _programLocations:Array<ProgramLocations>;
+
+	/**
+	 * Enables backface culling for rendered triangles.
+	 */
+	public var cullFace:Bool = false;
+
+	/**
+	 * Enables conservative bounding-sphere frustum culling.
+	 */
+	public var frustumCulling:Bool = true;
+
+	/**
+	 * Sorts models back-to-front before rendering for transparent materials.
+	 */
+	public var sortTransparent:Bool = true;
+
+	private static function transformRow(x:Float, y:Float, z:Float, w:Float, m:Float32Array, out:Array<Float>):Void {
+		out[0] = x * m[0] + y * m[4] + z * m[8] + w * m[12];
+		out[1] = x * m[1] + y * m[5] + z * m[9] + w * m[13];
+		out[2] = x * m[2] + y * m[6] + z * m[10] + w * m[14];
+		out[3] = x * m[3] + y * m[7] + z * m[11] + w * m[15];
+	}
 
 	/**
 	 * @param   width   	Desired width of the framebuffer.
@@ -213,6 +238,45 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 		return loc;
 	}
 
+	private function isMeshVisible(data:Flx3DGeometry, model:Flx3DModel, modelMatrix:Float32Array, camera:Flx3DCamera, viewMatrix:Float32Array, fovRad:Float, near:Float, far:Float):Bool {
+		if (data == null || data.boundsRadius <= 0)
+			return true;
+
+		var p:Array<Float> = [0, 0, 0, 0];
+		transformRow(data.boundsCenter[0], -data.boundsCenter[1], data.boundsCenter[2], 1, modelMatrix, p);
+		transformRow(p[0] + camera.x, p[1] + camera.y, p[2] + camera.z, p[3], viewMatrix, p);
+
+		var f = 1 / Math.tan(fovRad * 0.5);
+		var aspect = width / Math.max(1, height);
+		var zScale = -((far + near) / (far - near));
+		var zTrans = -((2 * far * near) / (far - near));
+
+		var cx = p[0] * (f / aspect);
+		var cy = p[1] * f;
+		var cz = p[2] * zScale + p[3] * zTrans;
+		var cw = p[2] * -1;
+
+		if (cw <= 0.0001)
+			return true;
+
+		var maxScale = Math.max(Math.abs(model.scale.x), Math.max(Math.abs(model.scale.y), Math.abs(model.scale.z)));
+		if (maxScale <= 0)
+			return true;
+		var radius = data.boundsRadius * maxScale;
+
+		var rX = radius * (f / aspect);
+		var rY = radius * f;
+		var rZ = radius * Math.abs(zScale) + radius * Math.abs(zTrans) / Math.max(cw, 0.0001);
+
+		if (cx + rX < -cw || cx - rX > cw)
+			return false;
+		if (cy + rY < -cw || cy - rY > cw)
+			return false;
+		if (cz + rZ < -cw || cz - rZ > cw)
+			return false;
+		return true;
+	}
+
 	private function _renderModels(gl:WebGLRenderContext) {
 		var camera = camera3D;
 		var viewMatrix = camera.getTransformMatrix();
@@ -221,11 +285,24 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 		var far = Math.max(near + 0.001, camera.far);
 		var enabledAttribs:Array<Int> = [];
 
+		if (sortTransparent && _renderQueue.length > 1) {
+			var camX = camera.x, camY = camera.y, camZ = camera.z;
+			_renderQueue.sort(function(a, b) {
+				var adx = a.x - camX, ady = a.y - camY, adz = a.z - camZ;
+				var bdx = b.x - camX, bdy = b.y - camY, bdz = b.z - camZ;
+				var da = adx * adx + ady * ady + adz * adz;
+				var db = bdx * bdx + bdy * bdy + bdz * bdz;
+				return da < db ? 1 : (da > db ? -1 : 0);
+			});
+		}
+
 		for (model in _renderQueue) {
 			var modelMatrix = model.getTransformMatrix();
 			var modelColor = model.color;
 			for (mesh in model.meshes) {
 				if (mesh == null || mesh.data == null)
+					continue;
+				if (frustumCulling && !isMeshVisible(mesh.data, model, modelMatrix, camera, viewMatrix, fov, near, far))
 					continue;
 				var program = @:privateAccess mesh.material.applyGL(gl);
 				var locs = getLocations(gl, program);
@@ -247,28 +324,45 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 				if (locs.uFar != null)
 					gl.uniform1f(locs.uFar, far);
 
+				var data = mesh.data;
+				var stride = data.vertexStride > 0 ? data.vertexStride : 32;
+				var posOffset = data.positionOffset >= 0 ? data.positionOffset : 0;
+				var colorOffset = data.colorOffset >= 0 ? data.colorOffset : 12;
+				var normalOffset = data.normalOffset;
+				var texOffset = data.texCoordOffset >= 0 ? data.texCoordOffset : 24;
+
 				// Vertex Buffer
-				gl.bindBuffer(gl.ARRAY_BUFFER, mesh.data.__vertexBuffer);
+				gl.bindBuffer(gl.ARRAY_BUFFER, data.__vertexBuffer);
 
 				if (locs.vPosition >= 0) {
-					gl.vertexAttribPointer(locs.vPosition, 3, gl.FLOAT, false, 32, 0);
+					gl.vertexAttribPointer(locs.vPosition, 3, gl.FLOAT, false, stride, posOffset);
 					gl.enableVertexAttribArray(locs.vPosition);
 					enabledAttribs.push(locs.vPosition);
 				}
 				if (locs.vColor >= 0) {
-					gl.vertexAttribPointer(locs.vColor, 3, gl.FLOAT, false, 32, 12);
+					gl.vertexAttribPointer(locs.vColor, 3, gl.FLOAT, false, stride, colorOffset);
 					gl.enableVertexAttribArray(locs.vColor);
 					enabledAttribs.push(locs.vColor);
 				}
+				if (locs.vNormal >= 0) {
+					if (normalOffset >= 0) {
+						gl.vertexAttribPointer(locs.vNormal, 3, gl.FLOAT, false, stride, normalOffset);
+						gl.enableVertexAttribArray(locs.vNormal);
+						enabledAttribs.push(locs.vNormal);
+					} else {
+						gl.vertexAttrib3f(locs.vNormal, 0, 0, 1);
+						gl.disableVertexAttribArray(locs.vNormal);
+					}
+				}
 				if (locs.vTexCoord >= 0) {
-					gl.vertexAttribPointer(locs.vTexCoord, 2, gl.FLOAT, false, 32, 24);
+					gl.vertexAttribPointer(locs.vTexCoord, 2, gl.FLOAT, false, stride, texOffset);
 					gl.enableVertexAttribArray(locs.vTexCoord);
 					enabledAttribs.push(locs.vTexCoord);
 				}
 
 				// Draw to framebuffer
-				gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.data.__elementBuffer);
-				gl.drawElements(gl.TRIANGLES, mesh.data.__elementCount, gl.UNSIGNED_SHORT, 0);
+				gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, data.__elementBuffer);
+				gl.drawElements(gl.TRIANGLES, data.__elementCount, gl.UNSIGNED_SHORT, 0);
 			}
 		}
 
@@ -294,9 +388,16 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 		var arrayBufferOld:GLBuffer = cast gl.getParameter(gl.ARRAY_BUFFER_BINDING);
 		var elementBufferOld:GLBuffer = cast gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING);
 		var programOld:GLProgram = cast gl.getParameter(gl.CURRENT_PROGRAM);
+		var cullFaceOld:Bool = gl.isEnabled(gl.CULL_FACE);
+		var cullFaceModeOld:Int = cast gl.getParameter(gl.CULL_FACE_MODE);
 
 		for (cap in capabilities)
 			gl.enable(cap);
+
+		if (cullFace) {
+			gl.enable(gl.CULL_FACE);
+			gl.cullFace(gl.BACK);
+		}
 
 		gl.depthMask(false);
 		gl.depthFunc(depthFunc);
@@ -313,6 +414,11 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 			if (!value)
 				gl.disable(cap);
 		}
+
+		if (cullFace)
+			gl.cullFace(cullFaceModeOld);
+		if (!cullFaceOld)
+			gl.disable(gl.CULL_FACE);
 
 		gl.depthMask(depthMaskOld);
 		gl.depthFunc(depthFuncOld);

@@ -2,7 +2,7 @@ package flixel3d;
 
 import flixel3d.Flx3DGeometry;
 import flixel3d.materials.Flx3DBaseMaterial;
-import flixel3d.materials.Flx3DLegacyMaterial;
+import flixel3d.materials.Flx3DStandardMaterial;
 import flixel.util.FlxDestroyUtil.IFlxDestroyable;
 
 /**
@@ -14,7 +14,7 @@ class Flx3DMesh implements IFlxDestroyable {
 
 	public function new(data:Flx3DGeometry) {
 		this.data = data;
-		material = new Flx3DLegacyMaterial();
+		material = new Flx3DStandardMaterial();
 	}
 
 	public function destroy():Void {
