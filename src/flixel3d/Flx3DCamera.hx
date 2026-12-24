@@ -21,9 +21,19 @@ class Flx3DCamera extends Flx3DObject {
 	public var fov:Float;
 
 	/**
-	 * @param   fov		The field of view of the camera.
+	 * Near clipping plane distance.
 	 */
-	public function new(fov:Float = 90) {
+	public var near:Float = 0.1;
+
+	/**
+	 * Far clipping plane distance.
+	 */
+	public var far:Float = 100;
+
+	/**
+	 * @param   fov		The field of view of the camera, in degrees.
+	 */
+	public function new(fov:Float = 70) {
 		super();
 		this.fov = fov;
 		this._ignorePosition = true;

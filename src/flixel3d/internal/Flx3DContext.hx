@@ -19,7 +19,7 @@ class Flx3DContext {
 	}
 
 	@:dox(hide) public static inline function get_glVersion() {
-		#if desktop
+		#if sys
 		return GL.getString(GL.VERSION);
 		#end
 		return "";

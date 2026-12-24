@@ -28,7 +28,8 @@ class MeshFrontEnd {
 		return _cache.get(key);
 	}*/
 	public static inline function getFormatFromExtension(path:String) {
-		return switch (Path.extension(path)) {
+		var ext = Path.extension(path);
+		return switch (ext != null ? ext.toLowerCase() : '') {
 			case 'obj': Flx3DMeshFormat.OBJ;
 			case 'fbx': Flx3DMeshFormat.FBX;
 			default: Flx3DMeshFormat.RAW;
@@ -40,6 +41,8 @@ class MeshFrontEnd {
 		var loader:BaseLoader;
 		switch (format) {
 			case Flx3DMeshFormat.OBJ: loader = new ObjLoader();
+			case Flx3DMeshFormat.FBX:
+				throw new NotImplementedException("FBX loading is not implemented yet. Convert the model to Wavefront OBJ (.obj).");
 			default: throw new NotImplementedException("Wavefront OBJ (.obj) is currently the only supported model format.");
 		}
 

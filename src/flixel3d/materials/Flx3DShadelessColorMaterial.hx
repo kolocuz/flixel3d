@@ -3,6 +3,7 @@ package flixel3d.materials;
 import haxe.exceptions.NotImplementedException;
 import flixel3d.shading.FlxShader3D;
 import lime.graphics.opengl.GLProgram;
+import lime.graphics.opengl.GLUniformLocation;
 import lime.graphics.WebGLRenderContext;
 import flixel.util.FlxColor;
 
@@ -11,6 +12,8 @@ import flixel.util.FlxColor;
  */
 class Flx3DShadelessColorMaterial extends Flx3DBaseMaterial {
 	var __shader:FlxShader3D;
+	private var __uColor:Null<GLUniformLocation> = null;
+	private var __uColorCached:Bool = false;
 
 	/**
 	 * The color of the material.
@@ -32,8 +35,12 @@ class Flx3DShadelessColorMaterial extends Flx3DBaseMaterial {
 		gl.activeTexture(gl.TEXTURE0);
 		gl.bindTexture(gl.TEXTURE_2D, @:privateAccess Flx3DTexture.defaultTexture.__glTexture);
 
-		var uColor = gl.getUniformLocation(program, "uColor");
-		gl.uniform4f(uColor, color.redFloat, color.greenFloat, color.blueFloat, color.alphaFloat);
+		if (!__uColorCached) {
+			__uColor = gl.getUniformLocation(program, "uColor");
+			__uColorCached = true;
+		}
+		if (__uColor != null)
+			gl.uniform4f(__uColor, color.redFloat, color.greenFloat, color.blueFloat, color.alphaFloat);
 
 		return program;
 	}

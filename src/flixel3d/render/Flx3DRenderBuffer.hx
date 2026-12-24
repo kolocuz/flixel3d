@@ -1,17 +1,18 @@
 package flixel3d.render;
 
 import flixel.FlxG;
-import haxe.exceptions.NotImplementedException;
 import flixel.util.FlxColor;
 import openfl.display3D.textures.RectangleTexture;
 import lime.graphics.opengl.GLProgram;
+import lime.graphics.opengl.GLBuffer;
+import lime.graphics.opengl.GLTexture;
 import lime.graphics.opengl.GLUniformLocation;
 import lime.graphics.WebGLRenderContext;
 import flixel3d.internal.Flx3DContext;
 import openfl.display.BitmapData;
 import lime.graphics.opengl.GL;
 import openfl.Lib;
-#if (flixel > "5.7.0")
+#if (flixel >= "5.7.0")
 import flixel.group.FlxContainer.FlxTypedContainer;
 #else
 import flixel3d.internal.compat.FlxContainer.FlxTypedContainer;
@@ -21,9 +22,39 @@ import flixel.FlxBasic;
 import flixel.util.FlxSignal.FlxTypedSignal;
 import flixel.util.FlxSort;
 import flixel.util.FlxArrayUtil;
-import flixel.util.FlxColor;
 import flixel3d.Flx3DScene.IFlx3DScene;
 import flixel3d.internal.Flx3DSceneContainer;
+import flixel3d.math.Flx3DMath;
+
+private class ProgramLocations {
+	public var program:GLProgram;
+	public var uCameraPosition:Null<GLUniformLocation>;
+	public var uViewSize:Null<GLUniformLocation>;
+	public var uViewTransform:Null<GLUniformLocation>;
+	public var uModelTransform:Null<GLUniformLocation>;
+	public var uModelColor:Null<GLUniformLocation>;
+	public var uFov:Null<GLUniformLocation>;
+	public var uNear:Null<GLUniformLocation>;
+	public var uFar:Null<GLUniformLocation>;
+	public var vPosition:Int;
+	public var vColor:Int;
+	public var vTexCoord:Int;
+
+	public function new(gl:WebGLRenderContext, program:GLProgram) {
+		this.program = program;
+		uCameraPosition = gl.getUniformLocation(program, "uCameraPosition");
+		uViewSize = gl.getUniformLocation(program, "uViewSize");
+		uViewTransform = gl.getUniformLocation(program, "uViewTransform");
+		uModelTransform = gl.getUniformLocation(program, "uModelTransform");
+		uModelColor = gl.getUniformLocation(program, "uModelColor");
+		uFov = gl.getUniformLocation(program, "uFov");
+		uNear = gl.getUniformLocation(program, "uNear");
+		uFar = gl.getUniformLocation(program, "uFar");
+		vPosition = gl.getAttribLocation(program, "vPosition");
+		vColor = gl.getAttribLocation(program, "vColor");
+		vTexCoord = gl.getAttribLocation(program, "vTexCoord");
+	}
+}
 
 /**
  * Flx3DRenderBuffer is a BitmapData which a 3D scene is rendered onto.
@@ -76,6 +107,7 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 	private var capabilities:Array<Int>;
 	private var depthFunc:Int;
 	private var _renderQueue:Array<Flx3DModel>;
+	private var _programLocations:Array<ProgramLocations>;
 
 	/**
 	 * @param   width   	Desired width of the framebuffer.
@@ -83,9 +115,9 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 	 * @param   maxSize  	Maximum amount of members allowed in the objects group.
 	 */
 	public function new(width:Int, height:Int, maxSize:Int = 0) {
-		if (width < 0)
+		if (width <= 0)
 			width = FlxG.width;
-		if (height < 0)
+		if (height <= 0)
 			height = FlxG.height;
 		super(width, height, true, 0);
 		readable = false;
@@ -93,11 +125,12 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 		resize(width, height);
 
 		var gl = Flx3DContext.gl;
-		capabilities = [gl.BLEND, gl.DEPTH_TEST, gl.TEXTURE_2D];
+		capabilities = [gl.BLEND, gl.DEPTH_TEST];
 		depthFunc = gl.LESS;
 
 		_objects = new Flx3DSceneContainer(this, maxSize);
 		_renderQueue = new Array<Flx3DModel>();
+		_programLocations = new Array<ProgramLocations>();
 
 		camera3D = new Flx3DCamera();
 	}
@@ -106,8 +139,26 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 	 * Changes the size of the view.
 	 */
 	public function resize(width:Int, height:Int) {
-		if (__texture != null)
+		if (width <= 0)
+			width = FlxG.width;
+		if (height <= 0)
+			height = FlxG.height;
+
+		var gl = Flx3DContext.gl;
+		if (gl != null) {
+			var maxSize:Int = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+			if (maxSize > 0) {
+				if (width > maxSize)
+					width = maxSize;
+				if (height > maxSize)
+					height = maxSize;
+			}
+		}
+
+		if (__texture != null) {
 			__texture.dispose();
+			__texture = null;
+		}
 
 		var ctx = Flx3DContext.context3D;
 		__texture = ctx.createRectangleTexture(width, height, BGRA, true);
@@ -152,69 +203,77 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 		ctx.setRenderToBackBuffer();
 	}
 
-	private function getMeshes() {
-		throw new NotImplementedException();
+	private function getLocations(gl:WebGLRenderContext, program:GLProgram):ProgramLocations {
+		for (loc in _programLocations) {
+			if (loc.program == program)
+				return loc;
+		}
+		var loc = new ProgramLocations(gl, program);
+		_programLocations.push(loc);
+		return loc;
 	}
 
 	private function _renderModels(gl:WebGLRenderContext) {
+		var camera = camera3D;
+		var viewMatrix = camera.getTransformMatrix();
+		var fov = Math.max(1, Math.min(179, camera.fov)) * Flx3DMath.DEG_TO_RAD;
+		var near = Math.max(0.0001, camera.near);
+		var far = Math.max(near + 0.001, camera.far);
+		var enabledAttribs:Array<Int> = [];
+
 		for (model in _renderQueue) {
+			var modelMatrix = model.getTransformMatrix();
+			var modelColor = model.color;
 			for (mesh in model.meshes) {
-				/*var program:GLProgram = mesh.material.__shader.__glProgram;
-					gl.useProgram(program);
-
-					// Shader
-					mesh.material.applyUniforms(gl);
-					if (mesh.material.textures.length != 0) {
-						for (i in 0...mesh.material.textures.length) {
-							if (i < maxTextureUnits) {
-								gl.activeTexture(gl.TEXTURE0 + i);
-								gl.bindTexture(gl.TEXTURE_2D, mesh.material.textures[i].__glTexture);
-							}
-						}
-					} else {
-						gl.activeTexture(gl.TEXTURE0);
-						gl.bindTexture(gl.TEXTURE_2D, Flx3DTexture.defaultTexture.__glTexture);
-				}*/
+				if (mesh == null || mesh.data == null)
+					continue;
 				var program = @:privateAccess mesh.material.applyGL(gl);
+				var locs = getLocations(gl, program);
 
-				var uCameraPosition = gl.getUniformLocation(program, "uCameraPosition");
-				gl.uniform3f(uCameraPosition, camera3D.x, camera3D.y, camera3D.z);
-
-				var uViewSize = gl.getUniformLocation(program, "uViewSize");
-				gl.uniform2f(uViewSize, width, height);
-
-				var uViewTransform = gl.getUniformLocation(program, "uViewTransform");
-				gl.uniformMatrix4fv(uViewTransform, false, camera3D.getTransformMatrix());
-				var uModelTransform = gl.getUniformLocation(program, "uModelTransform");
-				gl.uniformMatrix4fv(uModelTransform, false, model.getTransformMatrix());
-				// var uPerspectiveTransform = gl.getUniformLocation(program, "uPerspectiveTransform");
-				// gl.uniformMatrix4fv(uPerspectiveTransform, false, camera3D.getPerspectiveMatrix());
-
-				// TODO: change when shader implementation is updated
-				var vPosition:Int = gl.getAttribLocation(program, "vPosition");
-				var vColor:Int = gl.getAttribLocation(program, "vColor");
-				var vTexCoord:Int = gl.getAttribLocation(program, "vTexCoord");
+				if (locs.uCameraPosition != null)
+					gl.uniform3f(locs.uCameraPosition, camera.x, camera.y, camera.z);
+				if (locs.uViewSize != null)
+					gl.uniform2f(locs.uViewSize, width, height);
+				if (locs.uViewTransform != null)
+					gl.uniformMatrix4fv(locs.uViewTransform, false, viewMatrix);
+				if (locs.uModelTransform != null)
+					gl.uniformMatrix4fv(locs.uModelTransform, false, modelMatrix);
+				if (locs.uModelColor != null)
+					gl.uniform4f(locs.uModelColor, modelColor.redFloat, modelColor.greenFloat, modelColor.blueFloat, modelColor.alphaFloat);
+				if (locs.uFov != null)
+					gl.uniform1f(locs.uFov, fov);
+				if (locs.uNear != null)
+					gl.uniform1f(locs.uNear, near);
+				if (locs.uFar != null)
+					gl.uniform1f(locs.uFar, far);
 
 				// Vertex Buffer
 				gl.bindBuffer(gl.ARRAY_BUFFER, mesh.data.__vertexBuffer);
 
-				// Vertex Position
-				gl.vertexAttribPointer(vPosition, 3, gl.FLOAT, false, 32, 0);
-				gl.enableVertexAttribArray(0);
-
-				// Vertex Color
-				gl.vertexAttribPointer(vColor, 3, gl.FLOAT, false, 32, 12);
-				gl.enableVertexAttribArray(1);
-
-				// Vertex Texture Position
-				gl.vertexAttribPointer(vTexCoord, 2, gl.FLOAT, false, 32, 24);
-				gl.enableVertexAttribArray(2);
+				if (locs.vPosition >= 0) {
+					gl.vertexAttribPointer(locs.vPosition, 3, gl.FLOAT, false, 32, 0);
+					gl.enableVertexAttribArray(locs.vPosition);
+					enabledAttribs.push(locs.vPosition);
+				}
+				if (locs.vColor >= 0) {
+					gl.vertexAttribPointer(locs.vColor, 3, gl.FLOAT, false, 32, 12);
+					gl.enableVertexAttribArray(locs.vColor);
+					enabledAttribs.push(locs.vColor);
+				}
+				if (locs.vTexCoord >= 0) {
+					gl.vertexAttribPointer(locs.vTexCoord, 2, gl.FLOAT, false, 32, 24);
+					gl.enableVertexAttribArray(locs.vTexCoord);
+					enabledAttribs.push(locs.vTexCoord);
+				}
 
 				// Draw to framebuffer
 				gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.data.__elementBuffer);
 				gl.drawElements(gl.TRIANGLES, mesh.data.__elementCount, gl.UNSIGNED_SHORT, 0);
 			}
 		}
+
+		for (attrib in enabledAttribs)
+			gl.disableVertexAttribArray(attrib);
 	}
 
 	/**
@@ -223,13 +282,19 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 	public function render() {
 		_objects.draw();
 
-		// var clearColor = 0xFF00000; // camera.bgColor;
 		var gl:WebGLRenderContext = Flx3DContext.gl;
 		setRenderToTexture();
 		flush();
 
 		var preRenderCaps = [for (cap in capabilities) gl.isEnabled(cap)];
-		var depthFuncOld = gl.getParameter(gl.DEPTH_FUNC);
+		var depthFuncOld:Int = cast gl.getParameter(gl.DEPTH_FUNC);
+		var depthMaskOld:Bool = cast gl.getParameter(gl.DEPTH_WRITEMASK);
+		var activeTextureOld:Int = cast gl.getParameter(gl.ACTIVE_TEXTURE);
+		var textureOld:GLTexture = cast gl.getParameter(gl.TEXTURE_BINDING_2D);
+		var arrayBufferOld:GLBuffer = cast gl.getParameter(gl.ARRAY_BUFFER_BINDING);
+		var elementBufferOld:GLBuffer = cast gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING);
+		var programOld:GLProgram = cast gl.getParameter(gl.CURRENT_PROGRAM);
+
 		for (cap in capabilities)
 			gl.enable(cap);
 
@@ -240,6 +305,7 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 		clearGL(gl, bgColor);
 
 		_renderModels(gl);
+
 		for (i in 0...capabilities.length) {
 			var cap:Int = capabilities[i];
 			var value:Bool = preRenderCaps[i];
@@ -248,7 +314,13 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 				gl.disable(cap);
 		}
 
+		gl.depthMask(depthMaskOld);
 		gl.depthFunc(depthFuncOld);
+		gl.useProgram(programOld);
+		gl.bindBuffer(gl.ARRAY_BUFFER, arrayBufferOld);
+		gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, elementBufferOld);
+		gl.activeTexture(activeTextureOld);
+		gl.bindTexture(gl.TEXTURE_2D, textureOld);
 
 		setRenderToBackBuffer();
 		FlxArrayUtil.clearArray(_renderQueue);
@@ -262,7 +334,12 @@ class Flx3DRenderBuffer extends BitmapData implements IFlx3DScene {
 	 * Frees memory that is used to store the Flx3DRenderBuffer object, as well as the 'objects' group.
 	 */
 	public override function dispose():Void {
+		if (__texture != null) {
+			__texture.dispose();
+			__texture = null;
+		}
 		_objects.destroy();
+		_programLocations = [];
 		super.dispose();
 	}
 }

@@ -8,55 +8,55 @@ import openfl.Assets;
 import flixel.util.FlxDestroyUtil.IFlxDestroyable;
 import flixel3d.internal.Flx3DContext;
 
-/*var view = new lime.utils.UInt8Array(4);
-	view[0] = 246;
-	view[1] = 136;
-	view[2] = 31;
-	view[3] = 255;
-	ljTexture = gl.createTexture();
-	gl.bindTexture(gl.TEXTURE_2D, ljTexture);
-	// gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, ljImage.width, ljImage.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, ljImage.data);
-	gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, view);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
- */
 @:deprecated("May be replaced in the future")
 class Flx3DTexture implements IFlxDestroyable {
-	private static var cache:Map<String, Flx3DTexture>;
+	private static var cache:Map<String, Flx3DTexture> = new Map<String, Flx3DTexture>();
 
 	private static var _defaultTexture:Flx3DTexture = null;
 	public static var defaultTexture(get, never):Flx3DTexture;
 
 	@:dox(hide) public static function get_defaultTexture() {
 		if (_defaultTexture == null)
-			_defaultTexture = Flx3DTexture.fromBitmapData(new BitmapData(1, 1, 0xFFFFFFFF)); // FlxColor.fromRGB(246, 136, 31)
+			_defaultTexture = Flx3DTexture.fromBitmapData(new BitmapData(1, 1, false, 0xFFFFFFFF));
 		return _defaultTexture;
 	}
 
-	private function new() {
-		cache = new Map<String, Flx3DTexture>();
-	}
+	private function new() {}
 
 	private var __glTexture:GLTexture;
+	private var __cacheKey:String = null;
+	private var __destroyed:Bool = false;
 
 	public static function fromFile(file:String, ?key:String) {
+		if (key == null)
+			key = file;
+		if (cache.exists(key))
+			return cache.get(key);
 		return fromImage(Image.fromFile(file), key);
 	}
 
 	public static function fromBitmapData(data:BitmapData, ?key:String) {
+		if (key != null && cache.exists(key))
+			return cache.get(key);
 		return fromImage(Image.fromBitmapData(data), key);
 	}
 
 	public static function fromAssetKey(asset:String, ?key:String) {
 		if (key == null)
 			key = asset;
+		if (cache.exists(key))
+			return cache.get(key);
 		return fromBitmapData(Assets.getBitmapData(asset), key);
 	}
 
 	public static function fromImage(image:Image, ?key:String) {
+		if (key != null && cache.exists(key))
+			return cache.get(key);
+		if (image == null)
+			return null;
+
 		var tex = new Flx3DTexture();
+		tex.__cacheKey = key;
 		image.format = PixelFormat.RGBA32;
 
 		var gl = Flx3DContext.gl;
@@ -67,7 +67,6 @@ class Flx3DTexture implements IFlxDestroyable {
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-		// gl.bindTexture(gl.TEXTURE_2D, 0);
 
 		if (key != null)
 			cache.set(key, tex);
@@ -76,7 +75,16 @@ class Flx3DTexture implements IFlxDestroyable {
 	}
 
 	public function destroy() {
+		if (__destroyed)
+			return;
+		__destroyed = true;
+
+		if (__cacheKey != null && cache.exists(__cacheKey) && cache.get(__cacheKey) == this)
+			cache.remove(__cacheKey);
+
 		var gl = Flx3DContext.gl;
-		gl.deleteTexture(__glTexture);
+		if (gl != null && __glTexture != null)
+			gl.deleteTexture(__glTexture);
+		__glTexture = null;
 	}
 }

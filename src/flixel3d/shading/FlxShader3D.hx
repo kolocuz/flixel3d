@@ -41,7 +41,7 @@ class FlxShader3D {
 			//float depth = (gl_FragCoord.z + 5.0) * 0.01; //0.01;
 			//FragColor = vec4(vec3(depth), 1.0);
 			//fragColor = vec4(texture(bitmap, fTexCoord).rgb * depth, 1.0); //vec4(fColor * gl_FragCoord.z, 1.0); //0.5 * (1. + sin(iTime))
-			gl_FragColor = texture2D(bitmap, fTexCoord) * uColor * vec4(fColor, 1.);
+			gl_FragColor = texture2D(bitmap, fTexCoord) * uColor * uModelColor * vec4(fColor, 1.);
 		}
 
 	";
@@ -68,30 +68,26 @@ class FlxShader3D {
 		varying vec2 fTexCoord;
 
 		uniform float uTime;
-
-		float far = 100.;
-		float near = 0.1;
-		float fov = 70.;
+		uniform float uFov;
+		uniform float uNear;
+		uniform float uFar;
 
 		void main()
 		{
 			float aspect = uViewSize.x / uViewSize.y;
+			float f = 1. / tan(uFov / 2.);
 			mat4 projection;  
-			projection[0] = vec4(1./(aspect*tan(fov/2.)),  0.,              0.,                          0.);
-			projection[1] = vec4(0.,                    1./tan(fov/2.),   0.,                          0.);
-			projection[2] = vec4(0.,                    0.,              -((far+near)/(far-near)),   -((2.*far*near)/(far-near)));
-			projection[3] = vec4(0.,                    0.,              -1.,                         0.);
-			
-			//mat4 projection = uPerspectiveTransform;
+			projection[0] = vec4(f / aspect, 0., 0., 0.);
+			projection[1] = vec4(0.,         f,  0., 0.);
+			projection[2] = vec4(0., 0., -((uFar+uNear)/(uFar-uNear)), -((2.*uFar*uNear)/(uFar-uNear)));
+			projection[3] = vec4(0., 0., -1., 0.);
 
 			mat4 model = uModelTransform; 
-
 			mat4 view = uViewTransform; 
 
-			float lightness = 0.5 +  (vPosition.z) / 2.;
-			fColor = vColor;// * lightness;
+			fColor = vColor;
 			fTexCoord = vTexCoord;
-			vec4 pos = vec4(vPosition * vec3(1, -1, 1) + uCameraPosition, 1.) * model * view * projection;
+			vec4 pos = (vec4(vPosition * vec3(1, -1, 1), 1.) * model + vec4(uCameraPosition, 0.)) * view * projection;
 			
 			gl_Position = pos;
 		}

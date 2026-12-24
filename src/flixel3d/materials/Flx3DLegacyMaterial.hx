@@ -17,6 +17,9 @@ import haxe.exceptions.NotImplementedException;
 @:deprecated("Will be removed once Flx3DStandardMaterial is ready for use.")
 class Flx3DLegacyMaterial extends Flx3DBaseMaterial {
 	private var __shader:FlxShader3D;
+	private var __uColor:Null<GLUniformLocation> = null;
+	private var __uColorCached:Bool = false;
+	private var __maxTextureUnits:Int = -1;
 
 	public var color:FlxColor = FlxColor.WHITE;
 
@@ -26,12 +29,13 @@ class Flx3DLegacyMaterial extends Flx3DBaseMaterial {
 		var program:GLProgram = __shader.__glProgram;
 		gl.useProgram(program);
 
-		var maxTextureUnits:Int = gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS);
+		if (__maxTextureUnits < 0)
+			__maxTextureUnits = gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS);
 
 		// Shader
 		if (textures.length != 0) {
 			for (i in 0...textures.length) {
-				if (i < maxTextureUnits) {
+				if (i < __maxTextureUnits) {
 					gl.activeTexture(gl.TEXTURE0 + i);
 					gl.bindTexture(gl.TEXTURE_2D, textures[i].__glTexture);
 				}
@@ -41,12 +45,12 @@ class Flx3DLegacyMaterial extends Flx3DBaseMaterial {
 			gl.bindTexture(gl.TEXTURE_2D, Flx3DTexture.defaultTexture.__glTexture);
 		}
 
-		/*var modelColor = model.color;
-			var uModelColor = gl.getUniformLocation(program, "uModelColor");
-			gl.uniform4f(uModelColor, modelColor.redFloat, modelColor.greenFloat, modelColor.blueFloat, modelColor.alphaFloat);
-		 */
-		var uColor = gl.getUniformLocation(program, "uColor");
-		gl.uniform4f(uColor, color.redFloat, color.greenFloat, color.blueFloat, color.alphaFloat);
+		if (!__uColorCached) {
+			__uColor = gl.getUniformLocation(program, "uColor");
+			__uColorCached = true;
+		}
+		if (__uColor != null)
+			gl.uniform4f(__uColor, color.redFloat, color.greenFloat, color.blueFloat, color.alphaFloat);
 
 		return program;
 	}
@@ -91,9 +95,5 @@ class Flx3DLegacyMaterial extends Flx3DBaseMaterial {
 	public function new() {
 		textures = [];
 		__shader = FlxShader3D.defaultShader;
-		/*new FlxShader3D(
-				Assets.getText("assets/shaders/default.frag"),
-				Assets.getText("assets/shaders/default.vert")
-			); */
 	}
 }

@@ -19,6 +19,19 @@ class Flx3DObject extends FlxObject #if (flixel < "5.7.0") implements IContainer
 	private var _matrix:Matrix3D = new Matrix3D();
 	private var _rawMatrix:Float32Array = new Float32Array(16);
 	private var _decomposedMatrix:Vector<Vector3D>;
+	private var _matrixValid:Bool = false;
+	private var _lastX:Float = 0;
+	private var _lastY:Float = 0;
+	private var _lastZ:Float = 0;
+	private var _lastScaleX:Float = 1;
+	private var _lastScaleY:Float = 1;
+	private var _lastScaleZ:Float = 1;
+	private var _lastAngleX:Float = 0;
+	private var _lastAngleY:Float = 0;
+	private var _lastAngleZ:Float = 0;
+	private var _lastAngleW:Float = 0;
+	private var _lastRotationMode:Flx3DRotationMode = YXZ_EULER;
+	private var _lastIgnorePosition:Bool = false;
 
 	// Angular velocity
 	public var angularVelocity3D:Flx3DPoint = new Flx3DPoint();
@@ -113,6 +126,11 @@ class Flx3DObject extends FlxObject #if (flixel < "5.7.0") implements IContainer
 	}
 
 	@:dox(hide) @:noCompletion public function getTransformMatrix():Float32Array {
+		if (_matrixValid && x == _lastX && y == _lastY && z == _lastZ && scale.x == _lastScaleX && scale.y == _lastScaleY && scale.z == _lastScaleZ
+			&& angleX == _lastAngleX && angleY == _lastAngleY && angleZ == _lastAngleZ && angleW == _lastAngleW
+			&& rotationMode == _lastRotationMode && _ignorePosition == _lastIgnorePosition)
+			return _rawMatrix;
+
 		_matrix.identity();
 
 		_matrix.appendScale(scale.x, scale.y, scale.z);
@@ -164,6 +182,21 @@ class Flx3DObject extends FlxObject #if (flixel < "5.7.0") implements IContainer
 				p -= 15;
 			}
 		}
+
+		_lastX = x;
+		_lastY = y;
+		_lastZ = z;
+		_lastScaleX = scale.x;
+		_lastScaleY = scale.y;
+		_lastScaleZ = scale.z;
+		_lastAngleX = angleX;
+		_lastAngleY = angleY;
+		_lastAngleZ = angleZ;
+		_lastAngleW = angleW;
+		_lastRotationMode = rotationMode;
+		_lastIgnorePosition = _ignorePosition;
+		_matrixValid = true;
+
 		return _rawMatrix;
 	}
 }

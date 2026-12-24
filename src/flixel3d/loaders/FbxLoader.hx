@@ -12,11 +12,10 @@ import flixel.util.typeLimit.OneOfTwo;
  */
 class FbxLoader extends BaseLoader {
 	public function new() {
-		throw new NotImplementedException();
 		super("fbx");
 	}
 
 	public override function load(data:OneOfTwo<String, haxe.io.Bytes>):Map<String, Flx3DGeometry> {
-		throw new NotImplementedException();
+		throw new NotImplementedException("FBX loading is not implemented yet. Convert the model to Wavefront OBJ (.obj).");
 	}
 }

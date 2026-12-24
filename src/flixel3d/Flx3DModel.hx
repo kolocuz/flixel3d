@@ -7,7 +7,7 @@ import flixel3d.internal.Flx3DSceneContainer;
 import flixel3d.math.Flx3DPoint;
 import flixel3d.render.Flx3DRenderBuffer;
 import flixel3d.materials.Flx3DBaseMaterial;
-#if (flixel > "5.7.0")
+#if (flixel >= "5.7.0")
 import flixel.group.FlxContainer;
 #else
 import flixel3d.internal.compat.FlxContainer;
@@ -20,6 +20,8 @@ import flixel3d.internal.compat.FlxContainer;
 @:access(flixel3d.render.Flx3DRenderBuffer)
 class Flx3DModel extends Flx3DObject {
 	private var views:Array<Flx3DRenderBuffer>;
+	private var _cachedContainer:Dynamic = null;
+	private var _cachedScene:Flx3DRenderBuffer = null;
 
 	public var color:FlxColor = 0xFFFFFFFF;
 
@@ -77,7 +79,27 @@ class Flx3DModel extends Flx3DObject {
 	}
 
 	public override function draw() {
-		var scene = findScene(container);
+		var scene:Flx3DRenderBuffer = null;
+		if (container == _cachedContainer)
+			scene = _cachedScene;
+		else {
+			scene = findScene(container);
+			_cachedContainer = container;
+			_cachedScene = scene;
+		}
 		scene?.addToRenderQueue(this);
+	}
+
+	override function destroy() {
+		if (meshes != null) {
+			for (mesh in meshes) {
+				if (mesh != null)
+					mesh.destroy();
+			}
+			meshes.clear();
+		}
+		_cachedContainer = null;
+		_cachedScene = null;
+		super.destroy();
 	}
 }

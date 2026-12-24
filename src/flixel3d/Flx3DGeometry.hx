@@ -2,7 +2,7 @@ package flixel3d;
 
 import openfl.display.BitmapData;
 import flixel.util.FlxColor;
-import haxe.exceptions.NotImplementedException;
+import haxe.Exception;
 import flixel3d.loaders.BaseLoader;
 import flixel3d.loaders.ObjLoader;
 import flixel3d.system.Flx3DAssets.Flx3DMeshFormat;
@@ -39,19 +39,39 @@ class Flx3DGeometry implements IFlxDestroyable {
 	private var __elementBuffer:GLBuffer;
 	private var __elementCount:UInt = 0;
 	private var __vertexBuffer:GLBuffer;
+	private var __vertexData:Array<Float> = null;
+	private var __elementData:Array<UInt> = null;
 
 	public var useCount:Int = 0;
 
 	public var persist:Bool = false;
 
-	public function destroy() {}
+	public function destroy() {
+		var gl = Flx3DContext.gl;
+		if (gl != null) {
+			if (__vertexBuffer != null)
+				gl.deleteBuffer(__vertexBuffer);
+			if (__elementBuffer != null)
+				gl.deleteBuffer(__elementBuffer);
+		}
+		__vertexBuffer = null;
+		__elementBuffer = null;
+		__elementCount = 0;
+		__vertexData = null;
+		__elementData = null;
+		attributes = [];
+	}
 
 	public function new() {
 		attributes = new Array<VertexAttribute>();
 	}
 
 	public function makeUnique():Flx3DGeometry {
-		throw new NotImplementedException();
+		if (__vertexData == null || __elementData == null)
+			throw new Exception("Cannot make geometry unique: no CPU-side vertex data is available.");
+		var geom = fromArray(__vertexData, __elementData, attributes);
+		geom.key = key;
+		return geom;
 	}
 
 	/*public static function fromAssetKey(source:String, unique:Bool = false, ?key:String, cache:Bool = true, ?format:Flx3DMeshFormat):Flx3DGeometry {
@@ -78,6 +98,10 @@ class Flx3DGeometry implements IFlxDestroyable {
 		mesh.__vertexBuffer = __createArrayBuffer(__haxeArrayToFloat32Array(vertexData));
 		mesh.__elementBuffer = __createElementArrayBuffer(__haxeArrayToUInt16Array(elementData));
 		mesh.__elementCount = elementData.length;
+		mesh.__vertexData = vertexData.copy();
+		mesh.__elementData = elementData.copy();
+		if (attributes != null)
+			mesh.attributes = attributes.copy();
 
 		return mesh;
 	}
