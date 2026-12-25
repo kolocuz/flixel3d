@@ -29,7 +29,7 @@ class FlxG3D {
 	}
 
 	@:dox(hide) public static function get_glVersion() {
-		#if desktop
+		#if sys
 		return GL.getString(GL.VERSION);
 		#end
 		return "";

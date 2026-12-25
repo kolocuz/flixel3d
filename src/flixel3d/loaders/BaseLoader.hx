@@ -35,14 +35,20 @@ class BaseLoader {
 		vertexCoords = [];
 		normalCoords = [];
 		textureCoords = [];
-		meshes = [];
 		vertexArray = [];
 		elementArray = [];
 
 		vertexCount = 0;
 
-		if ((data is String))
-			data = Assets.getBytes(data);
+		if ((data is String)) {
+			var source:String = cast data;
+			var bytes = Assets.getBytes(source);
+			if (bytes == null)
+				throw 'Could not load model data from "$source"';
+			data = bytes;
+		}
+		if (data == null)
+			throw "Model data is null";
 		this.data = new BytesInput(data);
 
 		return null;

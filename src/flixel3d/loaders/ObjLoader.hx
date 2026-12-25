@@ -1,136 +1,199 @@
 package flixel3d.loaders;
 
-import flixel3d.Flx3DGeometry.VertexAttribute;
 import haxe.io.Eof;
-import haxe.exceptions.NotImplementedException;
 import flixel.util.typeLimit.OneOfTwo;
-import openfl.utils.ByteArray;
+import flixel3d.Flx3DGeometry;
+import flixel3d.Flx3DGeometry.VertexAttribute;
 
 /**
  * Loads .obj files
  *
  * Spec: https://www.martinreddy.net/gfx/3d/OBJ.spec
  * Spec: https://www.fileformat.info/format/material/
- *
- * Note: Currently does not properly support quad faces. For now, triangulate the faces.
  */
 class ObjLoader extends BaseLoader {
+	private static inline var FLOATS_PER_VERTEX = 11; // position(3), color(3), normal(3), texCoord(2)
+
+	private var currentName:String = "default";
+
 	public function new() {
 		super("obj");
 	}
 
-	private var faces:Array<String> = [];
+	private static function splitWhitespace(line:String):Array<String> {
+		var trimmed = StringTools.trim(line);
+		var result:Array<String> = [];
+		if (trimmed.length == 0)
+			return result;
+		var start = 0;
+		var len = trimmed.length;
+		for (i in 0...len) {
+			var c = trimmed.charCodeAt(i);
+			if (c == 32 || c == 9) {
+				if (i > start)
+					result.push(trimmed.substring(start, i));
+				start = i + 1;
+			}
+		}
+		if (start < len)
+			result.push(trimmed.substring(start, len));
+		return result;
+	}
 
-	private var curName:String;
-	private var firstMesh:Bool = true;
+	private static function resolveIndex(raw:Null<Int>, count:Int):Int {
+		if (raw == null)
+			return -1;
+		var idx = raw < 0 ? count + raw : raw - 1;
+		if (idx < 0 || idx >= count)
+			return -1;
+		return idx;
+	}
 
-	private var elementOffset:UInt = 0;
+	private function flushMesh() {
+		if (vertexArray.length == 0 || elementArray.length == 0)
+			return;
+		var name = currentName;
+		if (meshes.exists(name)) {
+			var suffix = 1;
+			while (meshes.exists(name + "_" + suffix))
+				suffix++;
+			name = name + "_" + suffix;
+		}
+		var attributes:Array<VertexAttribute> = [
+			{name: "vPosition", count: 3},
+			{name: "vColor", count: 3},
+			{name: "vNormal", count: 3},
+			{name: "vTexCoord", count: 2}
+		];
+		meshes.set(name, Flx3DGeometry.fromArray(vertexArray, elementArray, attributes));
+		vertexArray = [];
+		elementArray = [];
+	}
 
-	/**
-	 * Parses a line from the .obj file.
-	 * Throws an exception if invalid data is detected.
-	 */
-	// BUG: Quads don't always load correctly. The current workaround is to manually triangulate quads in Blender.
-	// TODO: Add MTL support
+	private static function computeFaceNormal(vertexArray:Array<Float>, cornerA:Int, cornerB:Int, cornerC:Int):Array<Float> {
+		var a = cornerA * FLOATS_PER_VERTEX;
+		var b = cornerB * FLOATS_PER_VERTEX;
+		var c = cornerC * FLOATS_PER_VERTEX;
+		var ux = vertexArray[b] - vertexArray[a];
+		var uy = vertexArray[b + 1] - vertexArray[a + 1];
+		var uz = vertexArray[b + 2] - vertexArray[a + 2];
+		var vx = vertexArray[c] - vertexArray[a];
+		var vy = vertexArray[c + 1] - vertexArray[a + 1];
+		var vz = vertexArray[c + 2] - vertexArray[a + 2];
+		var nx = uy * vz - uz * vy;
+		var ny = uz * vx - ux * vz;
+		var nz = ux * vy - uy * vx;
+		var len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+		if (len > 0.000001) {
+			nx /= len;
+			ny /= len;
+			nz /= len;
+		} else {
+			nx = 0;
+			ny = 0;
+			nz = 1;
+		}
+		return [nx, ny, nz];
+	}
+
 	private function parseLine(line:String) {
-		var splitLine:Array<String> = line.split(" ");
+		var splitLine = splitWhitespace(line);
+		if (splitLine.length == 0)
+			return;
 		switch (splitLine[0]) {
-			/*case "#": // comment
-				case "mtllib": // the file wth material data
-				case "o": // idk what this is, probably the name of the object? */
-			case "o": // new Flx3DGeometry with name
-				if (!firstMesh) {
-					// var attributes:Array<VertexAttribute> = [{name: "vPosition", count: 3}, {name: "vTexCoord", count: 2}];
-					meshes.set(curName, Flx3DGeometry.fromArray(vertexArray, elementArray, []));
-					// faceOffsetVertex += vertexCoords.length;
-					// faceOffsetTexture += textureCoords.length;
-					elementOffset += elementArray.length;
-					// trace(curName, vertexArray, elementArray);
-					vertexArray = [];
-					elementArray = [];
-					/*vertexCoords = [];
-						normalCoords = [];
-						textureCoords = []; */
-				}
-				firstMesh = false;
-				curName = splitLine[1];
+			case "o" | "g":
+				flushMesh();
+				currentName = splitLine.length > 1 ? splitLine[1] : "default";
+			case "v":
+				vertexCoords.push([
+					splitLine.length > 1 ? Std.parseFloat(splitLine[1]) : 0,
+					splitLine.length > 2 ? Std.parseFloat(splitLine[2]) : 0,
+					splitLine.length > 3 ? Std.parseFloat(splitLine[3]) : 0
+				]);
+			case "vn":
+				normalCoords.push([
+					splitLine.length > 1 ? Std.parseFloat(splitLine[1]) : 0,
+					splitLine.length > 2 ? Std.parseFloat(splitLine[2]) : 0,
+					splitLine.length > 3 ? Std.parseFloat(splitLine[3]) : 0
+				]);
+			case "vt":
+				textureCoords.push([
+					splitLine.length > 1 ? Std.parseFloat(splitLine[1]) : 0,
+					splitLine.length > 2 ? Std.parseFloat(splitLine[2]) : 0
+				]);
+			case "f":
+				var cornerCount = splitLine.length - 1;
+				if (cornerCount < 3)
+					return;
+				var baseVertex:Int = Std.int(vertexArray.length / FLOATS_PER_VERTEX);
+				var corners:Array<Int> = [];
+				var needsNormal:Bool = false;
+				for (i in 1...splitLine.length) {
+					var parts = splitLine[i].split("/");
+					if (parts.length == 0 || parts[0] == null || parts[0] == "") {
+						vertexArray.resize(baseVertex * FLOATS_PER_VERTEX);
+						return;
+					}
+					var vi = resolveIndex(Std.parseInt(parts[0]), vertexCoords.length);
+					if (vi < 0) {
+						vertexArray.resize(baseVertex * FLOATS_PER_VERTEX);
+						return;
+					}
+					var v = vertexCoords[vi];
+					vertexArray.push(v[0]);
+					vertexArray.push(v[1]);
+					vertexArray.push(v[2]);
+					vertexArray.push(1);
+					vertexArray.push(1);
+					vertexArray.push(1);
 
-			// trace(splitLine[1]);
-			case "v": // vertex coord
-				var vertex:Array<Float> = [];
-				for (i in 1...4) {
-					vertex.push(Std.parseFloat(splitLine[i]));
-					// vertexCoords.writeFloat(Std.parseFloat(splitLine[i]));
-				}
-				vertexCoords.push(vertex);
-			case "vn": // normal coord
-				var normal:Array<Float> = [];
-				for (i in 1...4) {
-					normal.push(Std.parseFloat(splitLine[i]));
-					// normalCoords.writeFloat(Std.parseFloat(splitLine[i]));
-				}
-				normalCoords.push(normal);
-			case "vt": // texture coord
-				var texture:Array<Float> = [];
-				for (i in 1...3) {
-					texture.push(Std.parseFloat(splitLine[i]));
-					// textureCoords.writeFloat(Std.parseFloat(splitLine[i]));
-				}
-				textureCoords.push(texture);
-			case "f": // face
-				var numVertices = splitLine.length - 1;
-				var elements:Array<UInt> = [];
-				var vertices = new Array<Array<String>>();
-				var faceVertexCount:UInt = 0;
-				// trace(numVertices);
-				for (i in 0...numVertices) {
-					var faceVertex = splitLine[i + 1].split("/");
-					vertices.push(faceVertex);
-					// trace(faceVertex);
-
-					// trace(Std.parseInt(faceVertex[0]));
-					// trace(vertexCoords);
-					// trace(vertexCoords[Std.parseInt(faceVertex[0]) - 1 - faceOffsetVertex], vertexCoords.length);
-					// trace(vertexCoords[Std.parseInt(faceVertex[0]) - 1 - faceOffsetVertex].length, vertexCoords.length);
-					for (v in vertexCoords[Std.parseInt(faceVertex[0]) - 1])
-						// vertexBuffer.writeFloat(v);
-						vertexArray.push(v);
-
-					for (i in 0...3) {
-						vertexArray.push(1);
-						// vertexBuffer.writeFloat(1); // vertex colour (note: maybe add option to disable vertex colours on mesh to reduce bandwidth?)
+					var ni = -1;
+					if (parts.length > 2 && parts[2] != null && parts[2] != "")
+						ni = resolveIndex(Std.parseInt(parts[2]), normalCoords.length);
+					if (ni >= 0) {
+						var nc = normalCoords[ni];
+						vertexArray.push(nc[0]);
+						vertexArray.push(nc[1]);
+						vertexArray.push(nc[2]);
+					} else {
+						needsNormal = true;
+						vertexArray.push(0);
+						vertexArray.push(0);
+						vertexArray.push(0);
 					}
 
-					for (v in textureCoords[Std.parseInt(faceVertex[1]) - 1])
-						// vertexBuffer.writeFloat(v);
-						vertexArray.push(v);
-					// elementBuffer.writeUnsignedInt(vertexCount++);
-					// trace(faceVertexCount);
-
-					// create more indices to split the stinky quad into two triangles
-					/*if (numVertices == 4 && faceVertexCount == 3)
-						{
-							elements.push(elements[1]);
-							elements.push(elements[2]);
-					}*/
-
-					elements.push(vertexCount++ - elementOffset);
-					faceVertexCount++;
+					var ti = -1;
+					if (parts.length > 1 && parts[1] != null && parts[1] != "")
+						ti = resolveIndex(Std.parseInt(parts[1]), textureCoords.length);
+					if (ti >= 0) {
+						var tc = textureCoords[ti];
+						vertexArray.push(tc[0]);
+						vertexArray.push(tc[1]);
+					} else {
+						vertexArray.push(0);
+						vertexArray.push(0);
+					}
+					var corner:Int = baseVertex + corners.length;
+					corners.push(corner);
 				}
-				switch (numVertices) {
-					case 3:
-						for (element in elements) {
-							elementArray.push(element);
-						}
-					case 4:
-						// https://gamedev.stackexchange.com/a/45685 🙏 BLESS 🙏
-						elementArray.push(elements[0]);
-						elementArray.push(elements[1]);
-						elementArray.push(elements[2]);
 
-						elementArray.push(elements[2]);
-						elementArray.push(elements[3]);
-						elementArray.push(elements[0]);
+				if (needsNormal) {
+					var faceNormal = computeFaceNormal(vertexArray, corners[0], corners[1], corners[2]);
+					for (corner in corners) {
+						var nBase = corner * FLOATS_PER_VERTEX + 6;
+						if (vertexArray[nBase] == 0 && vertexArray[nBase + 1] == 0 && vertexArray[nBase + 2] == 0) {
+							vertexArray[nBase] = faceNormal[0];
+							vertexArray[nBase + 1] = faceNormal[1];
+							vertexArray[nBase + 2] = faceNormal[2];
+						}
+					}
+				}
+
+				// Fan triangulation supports triangles, quads and arbitrary convex polygons.
+				for (i in 1...corners.length - 1) {
+					elementArray.push(corners[0]);
+					elementArray.push(corners[i]);
+					elementArray.push(corners[i + 1]);
 				}
 		}
 	}
@@ -138,17 +201,21 @@ class ObjLoader extends BaseLoader {
 	public override function load(data:OneOfTwo<String, haxe.io.Bytes>):Map<String, Flx3DGeometry> {
 		super.load(data);
 
+		currentName = "default";
+		normalCoords = [];
+		if (vertexArray == null)
+			vertexArray = [];
+		if (elementArray == null)
+			elementArray = [];
+
 		try {
 			while (true) {
 				var line = this.data.readLine();
 				parseLine(line);
 			}
-		} catch (e:Eof) {
-			parseLine("o end");
-		}
+		} catch (e:Eof) {}
 
-		// meshes.set("lol", Flx3DGeometry.fromArray(vertexArray, elementArray, [])); // return Flx3DGeometry.fromArray(vertexArray, elementArray);
-
+		flushMesh();
 		return meshes;
 	}
 }

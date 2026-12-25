@@ -61,6 +61,12 @@ class Flx3DScene extends FlxSprite implements IFlx3DScene {
 	 */
 	public function resize(width:Int, height:Int) {
 		buffer.resize(width, height);
+		if (graphic != null) {
+			graphic.bitmap = buffer;
+			@:privateAccess graphic.imageFrame = null;
+			loadGraphic(buffer, false, 0, 0);
+			resetSizeFromFrame();
+		}
 	}
 
 	override function update(elapsed:Float) {
