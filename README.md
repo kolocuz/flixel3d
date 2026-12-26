@@ -2,9 +2,6 @@
 
 A 3D rendering addon for HaxeFlixel, using OpenGL.
 
-> [!CAUTION]
-> This library is still in development, and is not yet stable or feature-complete enough to be used in serious projects.
-
 ## Installation
 
 Installing via Git:
